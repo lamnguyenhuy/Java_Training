@@ -426,6 +426,53 @@ Ví dụ:
  Lưu ý: Compiler tự chuyển String + String thành StringBuilder trong 1 biểu thức đơn. 
 		  Nhưng trong vòng lặp, mỗi lần lặp tạo StringBuilder mới -> tự dùng StringBuilder.
 
+6.5. Khi nào dùng + và khi nào không dùng + với String
+- Dùng + được (tối ưu bởi compiler):
+	+ Nối chuỗi trong 1 biểu thức đơn (không có vòng lặp).
+	+ Compiler tự chuyển thành StringBuilder.append() khi biên dịch -> không tốn thêm bộ nhớ.
+	  Ví dụ:
+		String s = "Hello" + " " + "World";        // compiler tối ưu thành 1 StringBuilder
+		String msg = "Tên: " + name + ", tuổi: " + age; // 1 dòng, OK
+
+- KHÔNG dùng + (tự dùng StringBuilder):
+	+ Nối chuỗi trong vòng lặp (for, while, do-while).
+	+ Mỗi lần lặp: Java tạo StringBuilder mới -> append -> toString() -> String mới.
+	+ Với N lần lặp -> N object String trung gian bị tạo rồi bị GC -> tốn Heap, chậm.
+	  Ví dụ BAD (tốn bộ nhớ):
+		String result = "";
+		for (int i = 0; i < 10000; i++) {
+			result += i; // tương đương: result = new StringBuilder(result).append(i).toString()
+		}           // -> mỗi vòng tạo 1 StringBuilder mới + 1 String mới -> N object rác
+
+	  Ví dụ GOOD (tối ưu):
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < 10000; i++) {
+			sb.append(i); // 1 buffer duy nhất, thay đổi trực tiếp, không tạo object rác
+		}
+		String result = sb.toString(); // chỉ tạo 1 String cuối cùng
+
+- Ưu / Nhược điểm:
+	                        String +            StringBuilder
+	Cú pháp                 Ngắn, tự nhiên      Verbose hơn (append, toString)
+	Hiệu năng (1 dòng)      Tốt (compiler tối ưu)   Không cần thiết
+	Hiệu năng (trong loop)  Tệ (tạo object rác)     Tốt (1 buffer duy nhất)
+	Bộ nhớ Heap             Tốn (N String trung gian)   Tiết kiệm
+	Thread-safe             Có (String immutable)    Không
+	Khả năng đọc code       Cao                 Trung bình
+
+- Dùng khi:
+	Tình huống                              - Dùng
+	Nối chuỗi cố định, 1 biểu thức          - String +
+	Nối trong for / while / do-while        - StringBuilder
+	Build chuỗi qua nhiều bước logic        - StringBuilder
+	Nối từ Stream / Collection              - Collectors.joining()
+	Multi-thread cùng build 1 chuỗi         - StringBuffer
+
+ **: 	Quy tắc nhớ nhanh: thấy + bên trong {} của loop -> đổi sang StringBuilder ngay.
+			StringBuilder.append() có thể chain liên tiếp vì trả về chính nó:			   
+			sb.append("A").append("B").append("C"); // gọn, đúng						   
+			Compiler chỉ tối ưu khi toàn bộ biểu thức thấy được tại compile time,		   
+			không tối ưu được runtime loop.
 
 7. Toán tử (Operator)
 7.1. Toán tử số học
@@ -1311,7 +1358,180 @@ Collection
 	Predicate<Integer> isPositiveAndEven = isPositive.and(isEven);
 	System.out.println(isPositiveAndEven.test(4)); // true
 	System.out.println(isPositiveAndEven.test(-2)); // false
+19.2.1 - Consumer, Function, BiFunction
 
+- Mục đích:
+	+ Tách logic xử lý ra khỏi logic điều phối -> clean code, dễ đọc.
+	+ Truyền hành vi như tham số -> tái sử dụng method mà không cần duplicate code.
+	+ Kết hợp với this:: để trỏ đến method của chính class hiện tại.
+
+- Ưu điểm chung:
+	+ Clean code: tách "làm gì" ra khỏi "làm với ai", method ngắn gọn hơn.
+	+ Tái sử dụng: 1 method nhận function parameter phục vụ được nhiều use case.
+	+ Dễ test: truyền mock behavior vào thay vì phụ thuộc cứng.
+	+ Kết hợp tốt với Stream API, Optional, CompletableFuture.
+
+- Nhược điểm chung:
+	+ Khó đọc hơn với người mới chưa quen functional style.
+	+ Stack trace khi lỗi phức tạp hơn (lambda không có tên rõ ràng).
+	+ Lạm dụng -> code trở nên trừu tượng quá mức, khó trace logic.
+
+A. Consumer<T>  —  nhận T, không trả về (void)
+
+- Dùng khi: muốn truyền vào "hành động" cần thực hiện lên 1 object, không cần kết quả.
+- Method duy nhất: accept(T t)
+- Chain: consumer1.andThen(consumer2) — chạy consumer1 trước, rồi consumer2.
+- Ưu điểm riêng: truyền hành vi linh hoạt, không cần tạo class/interface riêng.
+- Nhược điểm riêng: không trả về -> khó chain kết quả, không dùng được trong map/transform.
+
+Ví dụ cơ bản:
+	Consumer<String> print      = s -> System.out.println(s);
+	Consumer<String> printUpper = s -> System.out.println(s.toUpperCase());
+
+	print.accept("hello");                        // hello
+	printUpper.accept("hello");                   // HELLO
+	print.andThen(printUpper).accept("hello");    // hello\nHELLO
+
+Ví dụ thực tế — truyền hành vi qua tham số (tránh duplicate method):
+	// BAD: 2 method gần như giống nhau, chỉ khác 1 dòng cuối
+	void sendEmailToUser(Long id) { User u = findUser(id); emailService.send(u); }
+	void logUser(Long id)         { User u = findUser(id); logger.info(u.getName()); }
+
+	// GOOD: gộp logic chung vào 1 method, truyền hành vi khác nhau
+	void withUser(Long id, Consumer<User> action) {
+		User user = findUser(id); // logic chung
+		action.accept(user);      // thực thi hành vi được truyền vào
+	}
+	// Gọi
+	withUser(id, u -> emailService.send(u.getEmail()));
+	withUser(id, u -> logger.info(u.getName()));
+
+Dùng this:: để trỏ method của class hiện tại:
+	class UserService {
+		void sendEmail(User user) { ... }
+		void logUser(User user)   { ... }
+
+		void run(User user) {
+			withUser(user.getId(), this::sendEmail); // gọn hơn lambda, compiler kiểm tra tên
+			withUser(user.getId(), this::logUser);
+		}
+
+		void withUser(Long id, Consumer<User> action) {
+			action.accept(findUser(id));
+		}
+	}
+	// this::sendEmail tương đương u -> this.sendEmail(u)
+
+B. Function<T, R>  —  nhận T, trả về R
+
+- Dùng khi: muốn truyền vào "cách biến đổi" 1 giá trị thành giá trị khác.
+- Method duy nhất: apply(T t)
+- Chain:
+	+ f1.andThen(f2): chạy f1 trước, kết quả làm đầu vào f2.
+	+ f1.compose(f2): chạy f2 trước, kết quả làm đầu vào f1.
+- Ưu điểm riêng: pipeline transform rõ ràng, chain được nhiều bước.
+- Nhược điểm riêng: chỉ nhận 1 input -> đôi khi phải wrap 2 giá trị vào 1 object.
+
+Ví dụ cơ bản:
+	Function<String, Integer> toLength = String::length;
+	Function<Integer, Boolean> isLong  = n -> n > 5;
+
+	// Chain: lấy độ dài rồi kiểm tra có > 5 không
+	Function<String, Boolean> isLongStr = toLength.andThen(isLong);
+	System.out.println(isLongStr.apply("Hello World")); // true
+	System.out.println(isLongStr.apply("Hi"));          // false
+
+Ví dụ thực tế — generic mapper tái sử dụng:
+	// 1 method dùng được cho mọi kiểu biến đổi
+	<T, R> List<R> transform(List<T> list, Function<T, R> mapper) {
+		return list.stream().map(mapper).collect(Collectors.toList());
+	}
+
+	// Gọi với nhiều cách biến đổi khác nhau, không cần viết lại method
+	List<String>  names  = transform(users, u -> u.getName());
+	List<Integer> ages   = transform(users, u -> u.getAge());
+	List<String>  emails = transform(users, this::extractEmail); // dùng this::
+
+C. BiFunction<T, U, R>  —  nhận T và U, trả về R
+
+- Dùng khi: logic biến đổi cần 2 đầu vào (entity + context, 2 field cần kết hợp).
+- Method duy nhất: apply(T t, U u)
+- Chỉ có andThen(), không có compose().
+- Ưu điểm riêng: tránh tạo class wrapper chỉ để gom 2 field.
+- Nhược điểm riêng: quá 2 tham số phải tự tạo @FunctionalInterface riêng.
+
+Ví dụ cơ bản:
+	BiFunction<String, Integer, String> repeat = (s, n) -> s.repeat(n);
+	System.out.println(repeat.apply("Ha", 3)); // HaHaHa
+
+Ví dụ thực tế — tái sử dụng logic tạo message lỗi:
+	BiFunction<String, String, String> buildError =
+		(field, reason) -> "Lỗi field [" + field + "]: " + reason;
+
+	String e1 = buildError.apply("email", "không hợp lệ");  // Lỗi field [email]: không hợp lệ
+	String e2 = buildError.apply("phone", "bắt buộc nhập"); // Lỗi field [phone]: bắt buộc nhập
+
+Ví dụ thực tế — validate với context:
+	BiFunction<String, Integer, Boolean> isValidLength =
+		(str, maxLen) -> str != null && str.length() <= maxLen;
+
+	isValidLength.apply("hello", 10); // true
+	isValidLength.apply("hello world", 5); // false
+
+D. Kết hợp Consumer + Function + this:: trong thực tế
+
+Ví dụ: tránh duplicate logic findById ở mỗi method
+
+	class OrderService {
+
+		// Method chung: tìm order rồi thực hiện hành động bất kỳ
+		private <R> R withOrder(Long id, Function<Order, R> action) {
+			Order order = orderRepo.findById(id)
+				.orElseThrow(() -> new NotFoundException("Order not found"));
+			return action.apply(order); // truyền order vào function được truyền vào
+		}
+
+		// Mỗi method chỉ định nghĩa "làm gì với order", không lặp lại findById
+		String getStatus(Long id) { return withOrder(id, this::extractStatus); }
+		Double getTotal(Long id)  { return withOrder(id, Order::getTotal); }
+		void   cancel(Long id)    { withOrder(id, order -> { order.cancel(); return null; }); }
+
+		private String extractStatus(Order order) { return order.getStatus().name(); }
+	}
+
+E. Dấu hiệu nhận biết đang cần dùng functional interface
+
+	// DẤU HIỆU 1: Duplicate method chỉ khác nhau 1 đoạn logic nhỏ ở cuối
+	void sendEmailToUser(Long id) { User u = findUser(id); emailService.send(u); }
+	void logUser(Long id)         { User u = findUser(id); logger.info(u.getName()); }
+	// -> Gộp lại: void withUser(Long id, Consumer<User> action)
+
+	// DẤU HIỆU 2: if/switch chỉ để chọn cách xử lý
+	if (type.equals("EMAIL")) send(user);
+	else if (type.equals("LOG")) log(user);
+	// -> Dùng Map<String, Consumer<User>> để tra cứu action
+
+	// DẤU HIỆU 3: boolean flag điều khiển hành vi bên trong method
+	void process(User user, boolean shouldLog) { ... }
+	// -> Tách thành Consumer<User> action để linh hoạt hơn
+
+F. Tổng kết
+
+	Thực hiện hành động, không trả về      -  Consumer<T>
+	Biến đổi 1 giá trị                     -  Function<T, R>
+	Biến đổi với 2 đầu vào                 -  BiFunction<T, U, R>
+	Kiểm tra điều kiện (true/false)        -  Predicate<T>
+	Tạo ra giá trị, không nhận gì          -  Supplier<T>
+	Biến đổi cùng kiểu (T -> T)            -  UnaryOperator<T>
+	Gộp 2 giá trị cùng kiểu ((T,T) -> T)   -  BinaryOperator<T>
+	Quá 2 tham số                          -  Tự tạo @FunctionalInterface
+
+ Lưu ý: 	this::methodName chỉ dùng được khi signature của method khớp			   
+			với functional interface (cùng số tham số, cùng kiểu trả về).			   
+			ClassName::staticMethod dùng khi method là static.					   
+			object::instanceMethod dùng khi có reference tới object cụ thể.		   
+			Lambda và method reference không có sự khác biệt về hiệu năng đáng kể,  
+			chọn cái nào dễ đọc hơn trong context đó.
 
 19.3 - Stream API
 - Cung cấp cách xử lý dữ liệu theo kiểu functional pipeline.

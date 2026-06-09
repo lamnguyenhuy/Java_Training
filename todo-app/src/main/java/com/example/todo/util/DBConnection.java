@@ -13,10 +13,19 @@ public final class DBConnection {
     }
 
     public static Connection getConnection() throws SQLException {
+        loadPostgresDriver();
         String url = getSetting("todo.db.url", DEFAULT_URL, "TODO_DB_URL", "DB_URL");
         String username = getSetting("todo.db.username", DEFAULT_USERNAME, "TODO_DB_USERNAME", "DB_USERNAME");
         String password = getSetting("todo.db.password", DEFAULT_PASSWORD, "TODO_DB_PASSWORD", "DB_PASSWORD");
         return DriverManager.getConnection(url, username, password);
+    }
+
+    private static void loadPostgresDriver() throws SQLException {
+        try {
+            DriverManager.getDriver("jdbc:postgresql://localhost/");
+        } catch (SQLException exception) {
+            DriverManager.registerDriver(new org.postgresql.Driver());
+        }
     }
 
     private static String getSetting(String propertyName, String defaultValue, String... environmentNames) {

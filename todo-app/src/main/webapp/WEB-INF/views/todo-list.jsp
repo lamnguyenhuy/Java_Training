@@ -22,14 +22,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Todo List</title>
-    <link rel="stylesheet" href="${pageContext.request.contextPath}/assets/css/style.css">
 </head>
 <body>
 <main class="page">
     <section class="toolbar">
         <div>
             <h1>Todo List</h1>
-            <p>Servlet, JSP, JDBC, and PostgreSQL</p>
         </div>
         <a class="button" href="${pageContext.request.contextPath}/todos?action=new">Add Todo</a>
     </section>
